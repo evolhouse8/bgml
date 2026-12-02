@@ -25,6 +25,7 @@
       <button type="button" id="btnOpenConfig" class="btn btn-ghost-light btn-sm">Cấu hình Google Sheets</button>
       <button type="button" id="btnSaveQuote" class="btn btn-success btn-sm">Lưu báo giá</button>
       <button type="button" id="btnExportHtml" class="btn btn-primary btn-sm">Xuất file HTML</button>
+      <button type="button" id="btnExportExcel" class="btn btn-excel btn-sm">Xuất file Excel</button>
       <button type="button" id="btnPrintPdf" class="btn btn-outline btn-sm">In / Lưu PDF</button>
     </div>
   </header>
@@ -233,6 +234,7 @@
 
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="button" id="btnExportHtml2" class="btn btn-primary">Xuất file HTML</button>
+                <button type="button" id="btnExportExcel2" class="btn btn-excel">Xuất file Excel</button>
               </div>
             </div>
           </div>
@@ -256,6 +258,7 @@
           <h2 class="card-title">Bản xem trước chuẩn form mẫu A4</h2>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" id="btnExportHtml3" class="btn btn-primary btn-sm">Tải xuống file .HTML</button>
+            <button type="button" id="btnExportExcel3" class="btn btn-excel btn-sm">Tải xuống file .XLSX</button>
             <button type="button" id="btnPrintPdf2" class="btn btn-outline btn-sm">In / Lưu PDF</button>
           </div>
         </div>
@@ -361,6 +364,8 @@
   <script src="./js/gas-code.js"></script>
   <script src="./js/sheets-api.js"></script>
   <script src="./js/quotation-template.js"></script>
+  <script src="./js/vendor/exceljs.min.js"></script>
+  <script src="./js/excel-exporter.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

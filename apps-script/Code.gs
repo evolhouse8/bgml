@@ -50,6 +50,26 @@ function doGet(e) {
       return jsonResponse_({ ok: true, settings: readSettings_(ss) });
     }
 
+    if (action === "image") {
+      var msp = (e && e.parameter && e.parameter.msp) ? String(e.parameter.msp).trim() : "";
+      if (!msp) return jsonResponse_({ ok: false, error: "Thiếu mã MSP" });
+      var imgUrl = "https://product.minhlong.com/product/" + encodeURIComponent(msp) + "/avatar.png";
+      var resp = UrlFetchApp.fetch(imgUrl, {
+        muteHttpExceptions: true,
+        headers: { "User-Agent": "Mozilla/5.0" }
+      });
+      var code = resp.getResponseCode();
+      if (code === 200) {
+        var blob = resp.getBlob();
+        return jsonResponse_({
+          ok: true,
+          contentType: blob.getContentType() || "image/png",
+          base64: Utilities.base64Encode(resp.getContent())
+        });
+      }
+      return jsonResponse_({ ok: false, error: "HTTP " + code });
+    }
+
     // Default: bootstrap (products + settings + quotes)
     return jsonResponse_({
       ok: true,

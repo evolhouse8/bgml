@@ -145,6 +145,15 @@ body {
   background: #15803d;
 }
 
+.btn-excel {
+  background: #1d6f42;
+  color: #fff;
+}
+
+.btn-excel:hover:not(:disabled) {
+  background: #155734;
+}
+
 .btn-outline {
   background: #fff;
   border-color: var(--border);

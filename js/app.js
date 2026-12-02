@@ -479,6 +479,36 @@
     showToast(`Đã xuất file ${filename}`, "success");
   }
 
+  async function exportExcelFile(quoteOverride, triggerBtn) {
+    if (!window.ExcelExporter) {
+      showToast("Trình xuất Excel chưa sẵn sàng", "error");
+      return;
+    }
+    const q = quoteOverride || state.quote;
+    if (!quoteOverride) readFormIntoQuote();
+
+    const originalText = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "Đang tạo Excel...";
+    }
+    try {
+      const res = await window.ExcelExporter.exportExcelFile(q, state.settings);
+      if (res.totalImages > 0 && res.embeddedImages === 0) {
+        showToast(`Đã xuất ${res.filename} (ảnh dạng link Xem ảnh — bật Apps Script để nhúng ảnh trực tiếp)`, "success");
+      } else {
+        showToast(`Đã xuất file ${res.filename}`, "success");
+      }
+    } catch (err) {
+      showToast("Lỗi xuất file Excel: " + err.message, "error");
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = originalText;
+      }
+    }
+  }
+
   function printQuotePdf() {
     readFormIntoQuote();
     const html = tpl.buildQuotationHTML(state.quote, state.settings);
@@ -523,6 +553,7 @@
           <button type="button" class="btn btn-outline btn-sm" data-hact="load">Mở sửa</button>
           <button type="button" class="btn btn-outline btn-sm" data-hact="dup">Nhân bản</button>
           <button type="button" class="btn btn-primary btn-sm" data-hact="html">Xuất HTML</button>
+          <button type="button" class="btn btn-excel btn-sm" data-hact="excel">Excel</button>
           <button type="button" class="btn btn-danger-soft btn-sm" data-hact="del">Xóa</button>
         </td>
       </tr>`
@@ -814,6 +845,9 @@
     $("btnExportHtml").addEventListener("click", () => exportHtmlFile());
     $("btnExportHtml2").addEventListener("click", () => exportHtmlFile());
     $("btnExportHtml3").addEventListener("click", () => exportHtmlFile());
+    $("btnExportExcel").addEventListener("click", (e) => exportExcelFile(null, e.currentTarget));
+    $("btnExportExcel2").addEventListener("click", (e) => exportExcelFile(null, e.currentTarget));
+    $("btnExportExcel3").addEventListener("click", (e) => exportExcelFile(null, e.currentTarget));
     $("btnPrintPdf").addEventListener("click", printQuotePdf);
     $("btnPrintPdf2").addEventListener("click", printQuotePdf);
 
@@ -1005,6 +1039,8 @@
         showToast("Đã nhân bản sang báo giá mới", "success");
       } else if (act === "html") {
         exportHtmlFile(record.payload || record);
+      } else if (act === "excel") {
+        exportExcelFile(record.payload || record, btn);
       } else if (act === "del") {
         if (!confirm(`Xóa báo giá "${record.soBg} - ${record.tenKhachHang}"?`)) return;
         try {
