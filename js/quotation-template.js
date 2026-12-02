@@ -18,34 +18,28 @@
     return num.toLocaleString("en-US");
   }
 
-  function formatDisplayDate(isoDate, mode) {
-    if (!isoDate) return "";
-    const parts = String(isoDate).split("-");
-    if (parts.length !== 3) return isoDate;
-    const y = Number(parts[0]);
-    const m = Number(parts[1]);
-    const d = Number(parts[2]);
-    const dt = new Date(y, m - 1, d);
-    if (Number.isNaN(dt.getTime())) return isoDate;
-
-    if (mode === "vi") {
-      const dd = String(d).padStart(2, "0");
-      const mm = String(m).padStart(2, "0");
-      return `${dd}/${mm}/${y}`;
-    }
-    return dt.toLocaleDateString("en-US", {
-      weekday: "long",
-      year: "numeric",
-      month: "long",
-      day: "numeric"
-    });
-  }
-
   function formatDmy(isoDate) {
     if (!isoDate) return "";
     const parts = String(isoDate).split("-");
     if (parts.length !== 3) return isoDate;
     return `${parts[2].padStart(2, "0")}/${parts[1].padStart(2, "0")}/${parts[0]}`;
+  }
+
+  function extractDateParts(isoDate) {
+    const parts = String(isoDate || "").split("-");
+    if (parts.length === 3 && parts[0] && parts[1] && parts[2]) {
+      return {
+        dd: parts[2].padStart(2, "0"),
+        mm: parts[1].padStart(2, "0"),
+        yyyy: parts[0]
+      };
+    }
+    const now = new Date();
+    return {
+      dd: String(now.getDate()).padStart(2, "0"),
+      mm: String(now.getMonth() + 1).padStart(2, "0"),
+      yyyy: String(now.getFullYear())
+    };
   }
 
   function getImageUrl(msp, template) {
@@ -81,8 +75,8 @@
     const s = Object.assign({}, window.APP_CONFIG.DEFAULT_SETTINGS, settings || {});
     const totals = computeTotals(quote.items, quote.vatPercent != null ? quote.vatPercent : s.vat_percent);
     const headerImgSrc = window.MINHLONG_HEADER_DATA_URI || "";
-    const quoteYear = (quote.ngayBg && String(quote.ngayBg).slice(0, 4)) || String(new Date().getFullYear());
-    const dateText = formatDisplayDate(quote.ngayBg, quote.dateFormat || "en");
+    const dateParts = extractDateParts(quote.ngayBg);
+    const dateText = formatDmy(quote.ngayBg);
     const validUntilText = formatDmy(quote.hieuLucDen);
     const greetingTarget = quote.nguoiLienHe || quote.tenKhachHang || "";
     const imageTemplate = s.image_url_template || window.APP_CONFIG.IMAGE_URL_TEMPLATE;
@@ -125,28 +119,23 @@
     const tkSo = quote.tkSo != null ? quote.tkSo : s.tk_so;
     const diaDiemGiaoHang = quote.diaDiemGiaoHang != null ? quote.diaDiemGiaoHang : s.dia_diem_giao_hang;
     const diaDanhKy = quote.diaDanhKy != null ? quote.diaDanhKy : s.dia_danh_ky;
-    const fontStyle = quote.fontStyle === "modern" ? "modern" : "classic";
-    const isModern = fontStyle === "modern";
-    const fontHeadLink = isModern
-      ? `\n  <link rel="preconnect" href="https://fonts.googleapis.com">\n  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">`
-      : "";
 
     return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bảng Báo Giá - ${escapeHtml(quote.tenKhachHang || quote.soBg || "Minh Long I")}</title>${fontHeadLink}
+  <title>Bảng Báo Giá - ${escapeHtml(quote.tenKhachHang || quote.soBg || "Minh Long I")}</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 16px 0;
       background: #eef1f5;
-      font-family: ${isModern ? '"Be Vietnam Pro", "Segoe UI", Arial, sans-serif' : '"Times New Roman", Times, Georgia, serif'};
-      color: ${isModern ? "#111827" : "#000"};
-      font-size: ${isModern ? "9.5pt" : "10.5pt"};
-      line-height: ${isModern ? "1.48" : "1.42"};
+      font-family: Verdana, Geneva, Tahoma, sans-serif;
+      color: #000;
+      font-size: 9pt;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
     .page-wrap {
@@ -170,85 +159,79 @@
     }
     .doc-title {
       text-align: center;
-      font-size: ${isModern ? "16pt" : "16.5pt"};
-      font-weight: ${isModern ? "700" : "bold"};
-      color: ${isModern ? "#1b365d" : "#000"};
+      font-size: 15pt;
+      font-weight: bold;
+      color: #1b365d;
       margin: 8px 0 10px 0;
-      letter-spacing: ${isModern ? "1.2px" : "0.6px"};
+      letter-spacing: 0.8px;
     }
     .info-box {
       width: 100%;
-      border: ${isModern ? "1px solid #1b365d" : "1.25pt solid #000"};
-      border-radius: ${isModern ? "3px" : "0"};
-      border-collapse: ${isModern ? "separate" : "collapse"};
-      border-spacing: 0;
+      border: 1.25pt solid #000;
+      border-collapse: collapse;
       margin-bottom: 9px;
-      font-size: ${isModern ? "9pt" : "10pt"};
+      font-size: 8.5pt;
     }
     .info-box td {
-      padding: ${isModern ? "4px 9px" : "3.5px 8px"};
+      padding: 3.5px 8px;
       vertical-align: top;
       border: none;
     }
     .info-label {
-      width: 118px;
+      width: 122px;
       white-space: nowrap;
-      font-weight: 600;
-      color: ${isModern ? "#334155" : "#000"};
+      font-weight: bold;
     }
     .info-label-right {
-      width: 86px;
+      width: 90px;
       white-space: nowrap;
-      font-weight: 600;
-      color: ${isModern ? "#334155" : "#000"};
+      font-weight: bold;
     }
     .greeting {
-      font-size: ${isModern ? "9pt" : "10pt"};
+      font-size: 8.5pt;
       margin: 7px 0 9px 0;
       line-height: 1.45;
     }
     .quote-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: ${isModern ? "9pt" : "9.5pt"};
+      font-size: 8pt;
       font-variant-numeric: tabular-nums;
-      border: ${isModern ? "1.25px solid #1b365d" : "1.25pt solid #000"};
+      border: 1.25pt solid #000;
     }
     .quote-table thead {
       display: table-header-group;
     }
     .quote-table th,
     .quote-table td {
-      border: ${isModern ? "1px solid #94a3b8" : "0.75pt solid #222"};
-      padding: ${isModern ? "5px 6px" : "5px 6px"};
+      border: 0.75pt solid #222;
+      padding: 5px 5px;
       vertical-align: middle;
     }
     .quote-table thead th {
-      background: ${isModern ? "#dce6f5" : "#b4c6e7"};
-      color: ${isModern ? "#1b365d" : "#000"};
-      font-weight: 700;
-      font-size: ${isModern ? "8.5pt" : "9.5pt"};
-      letter-spacing: ${isModern ? "0.2px" : "0"};
+      background: #b4c6e7;
+      color: #000;
+      font-weight: bold;
+      font-size: 8pt;
       text-align: center;
       line-height: 1.28;
-      padding: ${isModern ? "7px 5px" : "7px 5px"};
+      padding: 6px 4px;
     }
     .item-row {
       page-break-inside: avoid;
       break-inside: avoid;
     }
-    ${isModern ? ".quote-table tbody tr.item-row:nth-child(even) { background: #fafbfd; }" : ""}
-    .col-stt { width: 30px; text-align: center; }
-    .col-msp { width: 76px; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; letter-spacing: 0.15px; }
+    .col-stt { width: 28px; text-align: center; }
+    .col-msp { width: 76px; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .col-ten { min-width: 112px; text-align: left; }
     .col-bo { width: 66px; text-align: center; }
     .col-hv { width: 64px; text-align: center; }
-    .col-dvt { width: 36px; text-align: center; }
-    .col-sl { width: 34px; text-align: center; }
-    .col-img { width: 84px; text-align: center; padding: 3px; }
+    .col-dvt { width: 34px; text-align: center; }
+    .col-sl { width: 32px; text-align: center; }
+    .col-img { width: 82px; text-align: center; padding: 3px; }
     .col-img img {
-      max-width: 78px;
-      max-height: 66px;
+      max-width: 76px;
+      max-height: 64px;
       width: auto;
       height: auto;
       object-fit: contain;
@@ -258,30 +241,29 @@
     .col-num { width: 68px; text-align: right; white-space: nowrap; }
     .summary-label {
       text-align: right;
-      font-weight: 700;
-      padding: 5px 7px;
+      font-weight: bold;
+      padding: 5px 6px;
     }
     .summary-val {
       text-align: right;
-      font-weight: 700;
-      padding: 5px 6px;
+      font-weight: bold;
+      padding: 5px 5px;
       white-space: nowrap;
     }
     .summary-qty {
       text-align: center;
-      font-weight: 700;
+      font-weight: bold;
     }
     .no-border {
       border: none !important;
       background: transparent !important;
     }
     .highlight-yellow {
-      background: ${isModern ? "#fff200" : "#ffff00"} !important;
-      ${isModern ? "color: #1b365d;" : ""}
+      background: #ffff00 !important;
     }
     .terms-block {
-      margin-top: 18px;
-      font-size: ${isModern ? "9pt" : "10pt"};
+      margin-top: 16px;
+      font-size: 8.5pt;
       line-height: 1.5;
       page-break-inside: avoid;
       break-inside: avoid;
@@ -300,12 +282,12 @@
       width: 100%;
       border-collapse: collapse;
       margin-top: 10px;
-      font-size: ${isModern ? "9pt" : "10pt"};
+      font-size: 8.5pt;
     }
     .sign-table td {
       border: none;
       vertical-align: top;
-      padding: 0 0 52px 0;
+      padding: 0 0 36px 0;
     }
     @media print {
       @page {
@@ -439,10 +421,9 @@
         <tr>
           <td style="width: 55%;">
             <div>Trân trọng,</div>
-            <div style="padding-left: 48px; margin-top: 2px;">KHÁCH HÀNG XÁC NHẬN</div>
           </td>
-          <td style="width: 45%; text-align: left; padding-left: 16px;">
-            ${escapeHtml(diaDanhKy)}, Ngày &nbsp;&nbsp; tháng &nbsp;&nbsp; năm ${escapeHtml(quoteYear)}
+          <td style="width: 45%; text-align: right;">
+            ${escapeHtml(diaDanhKy)}, Ngày ${escapeHtml(dateParts.dd)} tháng ${escapeHtml(dateParts.mm)} năm ${escapeHtml(dateParts.yyyy)}
           </td>
         </tr>
       </table>

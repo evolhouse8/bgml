@@ -72,8 +72,6 @@
       soBg: tpl.formatDmy(today),
       ngayBg: today,
       hieuLucDen: addDaysIso(today, validDays),
-      fontStyle: "classic",
-      dateFormat: "en",
       tenKhachHang: "",
       nguoiLienHe: "",
       diaChi: "",
@@ -185,8 +183,6 @@
     $("fNgayBg").value = q.ngayBg || "";
     $("fHieuLucDen").value = q.hieuLucDen || "";
     $("fVatPercent").value = q.vatPercent != null ? q.vatPercent : 8;
-    $("fFontStyle").value = q.fontStyle === "modern" ? "modern" : "classic";
-    $("fDateFormat").value = q.dateFormat || "en";
     $("fTenKhachHang").value = q.tenKhachHang || "";
     $("fNguoiLienHe").value = q.nguoiLienHe || "";
     $("fTelKh").value = q.telKh || "";
@@ -212,8 +208,6 @@
     q.ngayBg = $("fNgayBg").value;
     q.hieuLucDen = $("fHieuLucDen").value;
     q.vatPercent = Number($("fVatPercent").value) || 0;
-    q.fontStyle = $("fFontStyle").value === "modern" ? "modern" : "classic";
-    q.dateFormat = $("fDateFormat").value;
     q.tenKhachHang = $("fTenKhachHang").value.trim();
     q.nguoiLienHe = $("fNguoiLienHe").value.trim();
     q.telKh = $("fTelKh").value.trim();
@@ -625,7 +619,7 @@
 
     // Form inputs live binding
     const formIds = [
-      "fSoBg", "fNgayBg", "fHieuLucDen", "fVatPercent", "fFontStyle", "fDateFormat",
+      "fSoBg", "fNgayBg", "fHieuLucDen", "fVatPercent",
       "fTenKhachHang", "fNguoiLienHe", "fTelKh", "fDiaChi",
       "fTenNvkd", "fTelNvkd", "fEmailNvkd", "fGlobalDiscount", "fDiaDanhKy",
       "fGhiChu", "fDiaDiemGiaoHang", "fPtttTitle", "fPtttLine1", "fPtttLine2", "fTkTen", "fTkSo"
