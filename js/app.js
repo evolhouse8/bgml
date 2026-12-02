@@ -1,0 +1,1032 @@
+(function () {
+  const cfg = window.APP_CONFIG;
+  const tpl = window.QuotationTemplate;
+  const api = window.SheetsAPI;
+
+  const state = {
+    products: [],
+    productMap: new Map(),
+    searchIndex: [],
+    quotes: [],
+    settings: Object.assign({}, cfg.DEFAULT_SETTINGS),
+    syncMode: "local",
+    quote: null,
+    acMatches: [],
+    acActiveIdx: -1,
+    validityManuallyEdited: false,
+    previewTimer: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function foldVi(str) {
+    return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase();
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function isoToday() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function addDaysIso(iso, days) {
+    if (!iso) return "";
+    const parts = iso.split("-").map(Number);
+    if (parts.length !== 3) return "";
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    dt.setDate(dt.getDate() + (Number(days) || 30));
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, "0");
+    const day = String(dt.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function newQuoteId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "bg_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+  }
+
+  function createEmptyQuote(settings) {
+    const s = settings || state.settings;
+    const today = isoToday();
+    const ck = Number(s.chiet_khau_mac_dinh != null ? s.chiet_khau_mac_dinh : 10);
+    const vat = Number(s.vat_percent != null ? s.vat_percent : 8);
+    const validDays = Number(s.hieu_luc_ngay != null ? s.hieu_luc_ngay : 30);
+    return {
+      id: newQuoteId(),
+      soBg: tpl.formatDmy(today),
+      ngayBg: today,
+      hieuLucDen: addDaysIso(today, validDays),
+      fontStyle: "classic",
+      dateFormat: "en",
+      tenKhachHang: "",
+      nguoiLienHe: "",
+      diaChi: "",
+      telKh: "",
+      tenNvkd: s.ten_nvkd || "",
+      telNvkd: s.tel_nvkd || "",
+      emailNvkd: s.email_nvkd || "",
+      chietKhauMacDinh: ck,
+      vatPercent: vat,
+      diaDanhKy: s.dia_danh_ky || "Tp.Hà Nội",
+      ghiChu: s.ghi_chu || `Giá trên đã bao gồm VAT (${vat}%).`,
+      ptttTitle: s.pttt_title || "Bằng tiền mặt hoặc chuyển khoản.",
+      ptttLine1: s.pttt_line1 || "",
+      ptttLine2: s.pttt_line2 || "",
+      tkTen: s.tk_ten || "",
+      tkSo: s.tk_so || "",
+      diaDiemGiaoHang: s.dia_diem_giao_hang || "",
+      items: []
+    };
+  }
+
+  function showToast(msg, type = "") {
+    const el = $("toast");
+    el.textContent = msg;
+    el.className = "toast show" + (type ? " " + type : "");
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => {
+      el.classList.remove("show");
+    }, 3200);
+  }
+
+  function buildProductIndex(products) {
+    state.products = products || [];
+    state.productMap = new Map();
+    state.searchIndex = [];
+    for (const p of state.products) {
+      const msp = String(p.msp || "").trim();
+      if (!msp) continue;
+      const normalized = {
+        msp,
+        ten: String(p.ten || ""),
+        bo: String(p.bo || ""),
+        hoaVan: String(p.hoaVan || ""),
+        dvt: String(p.dvt || "Cái"),
+        cl: String(p.cl || "L1"),
+        gia: Number(p.gia) || 0
+      };
+      state.productMap.set(msp.toUpperCase(), normalized);
+      state.searchIndex.push({
+        item: normalized,
+        mspUpper: msp.toUpperCase(),
+        blob: foldVi(`${msp} ${normalized.ten} ${normalized.bo} ${normalized.hoaVan}`)
+      });
+    }
+  }
+
+  function findProductByCode(code) {
+    const key = String(code || "").trim().toUpperCase();
+    return key ? state.productMap.get(key) || null : null;
+  }
+
+  function searchProducts(query, limit = 25) {
+    const q = foldVi(query).trim();
+    if (!q) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const exact = [];
+    const prefix = [];
+    const contains = [];
+    const qUpper = String(query || "").trim().toUpperCase();
+
+    for (const entry of state.searchIndex) {
+      if (entry.mspUpper === qUpper) {
+        exact.push(entry.item);
+      } else if (entry.mspUpper.startsWith(qUpper)) {
+        prefix.push(entry.item);
+      } else if (tokens.every((t) => entry.blob.includes(t))) {
+        contains.push(entry.item);
+      }
+      if (exact.length + prefix.length + contains.length >= limit * 3) break;
+    }
+    return exact.concat(prefix, contains).slice(0, limit);
+  }
+
+  function calcGiaBan(giaLe, ck) {
+    const rate = Number(ck) || 0;
+    return Math.round((Number(giaLe) || 0) * (1 - rate / 100));
+  }
+
+  function makeQuoteItem(product, sl, ck) {
+    const discount = ck != null ? Number(ck) : Number(state.quote.chietKhauMacDinh || 0);
+    const giaLe = Number(product.gia) || 0;
+    return {
+      msp: product.msp,
+      ten: product.ten,
+      bo: product.bo,
+      hoaVan: product.hoaVan,
+      dvt: product.dvt || "Cái",
+      sl: sl != null ? Math.max(0, Number(sl) || 0) : 1,
+      giaLe,
+      ck: discount,
+      giaBan: calcGiaBan(giaLe, discount),
+      matched: true
+    };
+  }
+
+  function fillFormFromQuote() {
+    const q = state.quote;
+    $("fSoBg").value = q.soBg || "";
+    $("fNgayBg").value = q.ngayBg || "";
+    $("fHieuLucDen").value = q.hieuLucDen || "";
+    $("fVatPercent").value = q.vatPercent != null ? q.vatPercent : 8;
+    $("fFontStyle").value = q.fontStyle === "modern" ? "modern" : "classic";
+    $("fDateFormat").value = q.dateFormat || "en";
+    $("fTenKhachHang").value = q.tenKhachHang || "";
+    $("fNguoiLienHe").value = q.nguoiLienHe || "";
+    $("fTelKh").value = q.telKh || "";
+    $("fDiaChi").value = q.diaChi || "";
+    $("fTenNvkd").value = q.tenNvkd || "";
+    $("fTelNvkd").value = q.telNvkd || "";
+    $("fEmailNvkd").value = q.emailNvkd || "";
+    $("fGlobalDiscount").value = q.chietKhauMacDinh != null ? q.chietKhauMacDinh : 10;
+    $("quickDiscount").value = q.chietKhauMacDinh != null ? q.chietKhauMacDinh : 10;
+    $("fDiaDanhKy").value = q.diaDanhKy || "";
+    $("fGhiChu").value = q.ghiChu || "";
+    $("fDiaDiemGiaoHang").value = q.diaDiemGiaoHang || "";
+    $("fPtttTitle").value = q.ptttTitle || "";
+    $("fPtttLine1").value = q.ptttLine1 || "";
+    $("fPtttLine2").value = q.ptttLine2 || "";
+    $("fTkTen").value = q.tkTen || "";
+    $("fTkSo").value = q.tkSo || "";
+  }
+
+  function readFormIntoQuote() {
+    const q = state.quote;
+    q.soBg = $("fSoBg").value.trim();
+    q.ngayBg = $("fNgayBg").value;
+    q.hieuLucDen = $("fHieuLucDen").value;
+    q.vatPercent = Number($("fVatPercent").value) || 0;
+    q.fontStyle = $("fFontStyle").value === "modern" ? "modern" : "classic";
+    q.dateFormat = $("fDateFormat").value;
+    q.tenKhachHang = $("fTenKhachHang").value.trim();
+    q.nguoiLienHe = $("fNguoiLienHe").value.trim();
+    q.telKh = $("fTelKh").value.trim();
+    q.diaChi = $("fDiaChi").value.trim();
+    q.tenNvkd = $("fTenNvkd").value.trim();
+    q.telNvkd = $("fTelNvkd").value.trim();
+    q.emailNvkd = $("fEmailNvkd").value.trim();
+    q.chietKhauMacDinh = Number($("fGlobalDiscount").value) || 0;
+    q.diaDanhKy = $("fDiaDanhKy").value.trim();
+    q.ghiChu = $("fGhiChu").value.trim();
+    q.diaDiemGiaoHang = $("fDiaDiemGiaoHang").value.trim();
+    q.ptttTitle = $("fPtttTitle").value.trim();
+    q.ptttLine1 = $("fPtttLine1").value.trim();
+    q.ptttLine2 = $("fPtttLine2").value.trim();
+    q.tkTen = $("fTkTen").value.trim();
+    q.tkSo = $("fTkSo").value.trim();
+  }
+
+  function saveDraftLocal() {
+    try {
+      localStorage.setItem(cfg.STORAGE_KEYS.DRAFT_QUOTE, JSON.stringify(state.quote));
+    } catch {
+      // ignore
+    }
+  }
+
+  function renderTotalsAndPreview(immediate = false) {
+    const totals = tpl.computeTotals(state.quote.items, state.quote.vatPercent);
+    state.quote.tongSl = totals.totalQty;
+    state.quote.tongTruocVat = totals.subtotal;
+    state.quote.tienVat = totals.vatAmount;
+    state.quote.tongThanhToan = totals.grandTotal;
+
+    $("statTotalQty").textContent = tpl.fmtInt(totals.totalQty);
+    $("statSubtotal").textContent = tpl.fmtMoney(totals.subtotal);
+    $("statVatLabel").textContent = totals.vatRate;
+    $("statVat").textContent = tpl.fmtMoney(totals.vatAmount);
+    $("statGrandTotal").textContent = tpl.fmtMoney(totals.grandTotal);
+
+    saveDraftLocal();
+
+    const updateFrames = () => {
+      const html = tpl.buildQuotationHTML(state.quote, state.settings);
+      if ($("chkSidePreview").checked) {
+        $("sidePreviewFrame").srcdoc = html;
+      }
+      if ($("tab-preview").classList.contains("active")) {
+        $("fullPreviewFrame").srcdoc = html;
+      }
+    };
+
+    clearTimeout(state.previewTimer);
+    if (immediate) updateFrames();
+    else state.previewTimer = setTimeout(updateFrames, 150);
+  }
+
+  function renderItemsTable() {
+    const tbody = $("itemsTbody");
+    const items = state.quote.items;
+    const imgTpl = state.settings.image_url_template || cfg.IMAGE_URL_TEMPLATE;
+
+    if (!items.length) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="13" style="text-align:center;padding:24px;color:#64748b;">
+            Chưa có sản phẩm nào. Hãy nhập mã sản phẩm (vd: <code>031199000</code>) ở ô phía trên hoặc bấm <b>Nhập nhanh nhiều mã</b>.
+          </td>
+        </tr>`;
+      renderTotalsAndPreview();
+      return;
+    }
+
+    tbody.innerHTML = items
+      .map((item, idx) => {
+        const imgUrl = item.msp ? tpl.getImageUrl(item.msp, imgTpl) : "";
+        const lineTotal = Math.round((Number(item.sl) || 0) * (Number(item.giaBan) || 0));
+        const unknownClass = item.msp && item.matched === false ? " msp-unknown" : "";
+        return `
+        <tr data-idx="${idx}">
+          <td style="text-align:center;font-weight:600;">${idx + 1}</td>
+          <td>
+            <input type="text" class="cell-input${unknownClass}" data-field="msp" value="${escapeHtml(item.msp)}" placeholder="Mã SP" title="Nhập mã SP rồi Enter để tự điền">
+          </td>
+          <td>
+            <input type="text" class="cell-input" data-field="ten" value="${escapeHtml(item.ten)}" placeholder="Tên hàng">
+          </td>
+          <td>
+            <input type="text" class="cell-input center" data-field="bo" value="${escapeHtml(item.bo)}">
+          </td>
+          <td>
+            <input type="text" class="cell-input center" data-field="hoaVan" value="${escapeHtml(item.hoaVan)}">
+          </td>
+          <td>
+            <input type="text" class="cell-input center" data-field="dvt" value="${escapeHtml(item.dvt)}">
+          </td>
+          <td>
+            <input type="number" class="cell-input center" data-field="sl" min="0" step="1" value="${item.sl}">
+          </td>
+          <td>
+            <div class="thumb-box">
+              ${
+                imgUrl
+                  ? `<img src="${escapeHtml(imgUrl)}" referrerpolicy="no-referrer" alt="${escapeHtml(item.msp)}" onerror="this.outerHTML='<span>No img</span>'">`
+                  : "<span>—</span>"
+              }
+            </div>
+          </td>
+          <td>
+            <input type="number" class="cell-input num" data-field="giaLe" min="0" step="100" value="${item.giaLe}">
+          </td>
+          <td>
+            <input type="number" class="cell-input num" data-field="ck" min="0" max="100" step="0.5" value="${item.ck}">
+          </td>
+          <td>
+            <input type="number" class="cell-input num" data-field="giaBan" min="0" step="100" value="${item.giaBan}">
+          </td>
+          <td class="line-total-cell" style="text-align:right;font-weight:700;padding-right:8px;">
+            ${item.sl === 0 || lineTotal === 0 ? "-" : tpl.fmtMoney(lineTotal)}
+          </td>
+          <td style="text-align:center;white-space:nowrap;">
+            <button type="button" class="btn btn-outline btn-icon" data-action="up" title="Lên">&uarr;</button>
+            <button type="button" class="btn btn-outline btn-icon" data-action="down" title="Xuống">&darr;</button>
+            <button type="button" class="btn btn-danger-soft btn-icon" data-action="del" title="Xóa">&times;</button>
+          </td>
+        </tr>`;
+      })
+      .join("");
+
+    renderTotalsAndPreview();
+  }
+
+  function applyProductToRow(idx, mspValue) {
+    const item = state.quote.items[idx];
+    if (!item) return;
+    const code = String(mspValue || "").trim();
+    item.msp = code;
+    const found = findProductByCode(code);
+    if (found) {
+      item.msp = found.msp;
+      item.ten = found.ten;
+      item.bo = found.bo;
+      item.hoaVan = found.hoaVan;
+      item.dvt = found.dvt || "Cái";
+      item.giaLe = found.gia;
+      item.giaBan = calcGiaBan(found.gia, item.ck);
+      item.matched = true;
+      renderItemsTable();
+      showToast(`Đã tự động điền thông số mã ${found.msp}`, "success");
+    } else {
+      item.matched = false;
+      renderItemsTable();
+      if (code) showToast(`Không tìm thấy mã "${code}" trong danh mục — bạn có thể tự nhập tay`, "error");
+    }
+  }
+
+  function renderAutocomplete(query) {
+    const box = $("quickAutocomplete");
+    const matchedBar = $("matchedPreview");
+    const exact = findProductByCode(query);
+
+    if (exact) {
+      const imgUrl = tpl.getImageUrl(exact.msp, state.settings.image_url_template);
+      $("matchedPreviewImg").src = imgUrl;
+      $("matchedPreviewImg").style.display = "block";
+      $("matchedPreviewText").innerHTML = `<b>${escapeHtml(exact.msp)}</b> — ${escapeHtml(exact.ten)} (${escapeHtml(exact.bo)} / ${escapeHtml(exact.hoaVan)}) • Giá lẻ: <b>${tpl.fmtMoney(exact.gia)}</b> đ`;
+      matchedBar.classList.add("visible");
+    } else {
+      matchedBar.classList.remove("visible");
+    }
+
+    const matches = searchProducts(query, 20);
+    state.acMatches = matches;
+    state.acActiveIdx = matches.length ? 0 : -1;
+
+    if (!query.trim() || !matches.length) {
+      box.classList.remove("open");
+      box.innerHTML = "";
+      return;
+    }
+
+    const imgTpl = state.settings.image_url_template || cfg.IMAGE_URL_TEMPLATE;
+    box.innerHTML = matches
+      .map((p, i) => {
+        const imgUrl = tpl.getImageUrl(p.msp, imgTpl);
+        return `
+        <div class="ac-item${i === 0 ? " active" : ""}" data-ac-idx="${i}">
+          <img class="ac-thumb" src="${escapeHtml(imgUrl)}" referrerpolicy="no-referrer" alt="" onerror="this.style.visibility='hidden'">
+          <div>
+            <div class="ac-title"><code>${escapeHtml(p.msp)}</code> — ${escapeHtml(p.ten)}</div>
+            <div class="ac-meta">Bộ: ${escapeHtml(p.bo || "—")} • Hoa văn: ${escapeHtml(p.hoaVan || "—")} • ĐVT: ${escapeHtml(p.dvt)}</div>
+          </div>
+          <div class="ac-price">${tpl.fmtMoney(p.gia)}</div>
+        </div>`;
+      })
+      .join("");
+    box.classList.add("open");
+  }
+
+  function addProductFromQuickBar(product) {
+    const qty = Math.max(0, Number($("quickQty").value) || 0);
+    const ck = Number($("quickDiscount").value);
+    const discount = Number.isNaN(ck) ? Number(state.quote.chietKhauMacDinh || 0) : ck;
+
+    if (product) {
+      state.quote.items.push(makeQuoteItem(product, qty, discount));
+    } else {
+      const rawCode = $("quickSearch").value.trim();
+      if (!rawCode) {
+        showToast("Vui lòng nhập mã sản phẩm hoặc chọn từ danh sách", "error");
+        return;
+      }
+      const exact = findProductByCode(rawCode);
+      if (exact) {
+        state.quote.items.push(makeQuoteItem(exact, qty, discount));
+      } else if (state.acMatches.length === 1) {
+        state.quote.items.push(makeQuoteItem(state.acMatches[0], qty, discount));
+      } else {
+        state.quote.items.push({
+          msp: rawCode,
+          ten: "",
+          bo: "",
+          hoaVan: "",
+          dvt: "Cái",
+          sl: qty,
+          giaLe: 0,
+          ck: discount,
+          giaBan: 0,
+          matched: false
+        });
+        showToast(`Mã "${rawCode}" chưa có trong danh mục — đã thêm dòng để nhập tay`);
+      }
+    }
+
+    $("quickSearch").value = "";
+    $("quickAutocomplete").classList.remove("open");
+    $("matchedPreview").classList.remove("visible");
+    state.acMatches = [];
+    state.acActiveIdx = -1;
+    renderItemsTable();
+    $("quickSearch").focus();
+  }
+
+  function exportHtmlFile(quoteOverride) {
+    const q = quoteOverride || state.quote;
+    if (!quoteOverride) readFormIntoQuote();
+    const html = tpl.buildQuotationHTML(q, state.settings);
+
+    const datePart = (q.ngayBg || isoToday()).replace(/-/g, "").slice(2); // YYMMDD
+    const rawCustomer = (q.tenKhachHang || q.nguoiLienHe || "KHACH_HANG")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 32);
+    const filename = `${datePart}_BAO_GIA_${rawCustomer || "MINHLONG"}.html`;
+
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Đã xuất file ${filename}`, "success");
+  }
+
+  function printQuotePdf() {
+    readFormIntoQuote();
+    const html = tpl.buildQuotationHTML(state.quote, state.settings);
+    const frame = $("fullPreviewFrame");
+    frame.srcdoc = html;
+    frame.onload = () => {
+      try {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      } catch {
+        showToast("Hãy chuyển sang tab 'Xem trước mẫu A4' và nhấn Ctrl+P", "error");
+      }
+    };
+  }
+
+  function renderHistoryTable() {
+    $("historyCount").textContent = state.quotes.length;
+    const q = foldVi($("historySearch").value).trim();
+    const list = state.quotes.filter((item) => {
+      if (!q) return true;
+      return foldVi(`${item.soBg} ${item.tenKhachHang} ${item.nguoiLienHe} ${item.tenNvkd}`).includes(q);
+    });
+
+    const tbody = $("historyTbody");
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">Chưa có báo giá nào được lưu.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = list
+      .map(
+        (item) => `
+      <tr data-qid="${escapeHtml(item.id)}">
+        <td><b>${escapeHtml(item.soBg)}</b></td>
+        <td>${escapeHtml(tpl.formatDmy(item.ngayBg))}</td>
+        <td>${escapeHtml(item.tenKhachHang || "—")}</td>
+        <td>${escapeHtml(item.nguoiLienHe || "—")}</td>
+        <td>${escapeHtml(item.tenNvkd || "—")}</td>
+        <td style="text-align:right;">${tpl.fmtInt(item.tongSl)}</td>
+        <td style="text-align:right;font-weight:700;color:#1b365d;">${tpl.fmtMoney(item.tongThanhToan)}</td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn btn-outline btn-sm" data-hact="load">Mở sửa</button>
+          <button type="button" class="btn btn-outline btn-sm" data-hact="dup">Nhân bản</button>
+          <button type="button" class="btn btn-primary btn-sm" data-hact="html">Xuất HTML</button>
+          <button type="button" class="btn btn-danger-soft btn-sm" data-hact="del">Xóa</button>
+        </td>
+      </tr>`
+      )
+      .join("");
+  }
+
+  function updateStatusPill(mode, msg) {
+    state.syncMode = mode;
+    const pill = $("syncStatusPill");
+    pill.textContent = msg;
+    pill.className =
+      "status-pill " + (mode === "google-sheets" ? "connected" : "offline");
+  }
+
+  async function loadInitialData() {
+    updateStatusPill("local", "Đang tải dữ liệu...");
+    try {
+      const res = await api.bootstrap();
+      buildProductIndex(res.products);
+      state.settings = res.settings;
+      state.quotes = res.quotes || [];
+      updateStatusPill(res.mode, res.message);
+
+      // Restore draft or create new quote
+      let draft = null;
+      try {
+        const raw = localStorage.getItem(cfg.STORAGE_KEYS.DRAFT_QUOTE);
+        if (raw) draft = JSON.parse(raw);
+      } catch {
+        draft = null;
+      }
+      state.quote = draft && Array.isArray(draft.items) ? draft : createEmptyQuote(state.settings);
+
+      fillFormFromQuote();
+      renderItemsTable();
+      renderHistoryTable();
+    } catch (err) {
+      if (!state.quote) {
+        state.quote = createEmptyQuote(state.settings);
+        fillFormFromQuote();
+        renderItemsTable();
+      }
+      updateStatusPill("offline-fallback", "Lỗi tải dữ liệu: " + err.message);
+      showToast("Không tải được danh mục sản phẩm: " + err.message, "error");
+    }
+  }
+
+  async function initConfigModal() {
+    $("sheetLink").href = cfg.SPREADSHEET_URL;
+    $("sheetLink").textContent = cfg.SPREADSHEET_URL;
+    $("fAppsScriptUrl").value = api.getAppsScriptUrl();
+    if (!$("gasCodePreview").value) {
+      if (window.GAS_SOURCE_CODE) {
+        $("gasCodePreview").value = window.GAS_SOURCE_CODE;
+      } else {
+        try {
+          const resp = await fetch("./apps-script/Code.gs");
+          if (resp.ok) $("gasCodePreview").value = await resp.text();
+        } catch {
+          $("gasCodePreview").value = "// Xem mã nguồn tại file apps-script/Code.gs trong thư mục dự án.";
+        }
+      }
+    }
+  }
+
+  function bindEvents() {
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        $(`tab-${tab}`).classList.add("active");
+        if (tab === "preview") {
+          readFormIntoQuote();
+          renderTotalsAndPreview(true);
+        } else if (tab === "history") {
+          renderHistoryTable();
+        }
+      });
+    });
+
+    // Side preview toggle
+    $("chkSidePreview").addEventListener("change", (e) => {
+      const on = e.target.checked;
+      $("editorSplitLayout").classList.toggle("with-side-preview", on);
+      $("sidePreviewCard").style.display = on ? "block" : "none";
+      if (on) renderTotalsAndPreview(true);
+    });
+
+    $("btnRefreshPreview").addEventListener("click", () => renderTotalsAndPreview(true));
+
+    // Form inputs live binding
+    const formIds = [
+      "fSoBg", "fNgayBg", "fHieuLucDen", "fVatPercent", "fFontStyle", "fDateFormat",
+      "fTenKhachHang", "fNguoiLienHe", "fTelKh", "fDiaChi",
+      "fTenNvkd", "fTelNvkd", "fEmailNvkd", "fGlobalDiscount", "fDiaDanhKy",
+      "fGhiChu", "fDiaDiemGiaoHang", "fPtttTitle", "fPtttLine1", "fPtttLine2", "fTkTen", "fTkSo"
+    ];
+
+    formIds.forEach((id) => {
+      $(id).addEventListener("input", () => {
+        if (id === "fHieuLucDen") state.validityManuallyEdited = true;
+        if (id === "fNgayBg" && !state.validityManuallyEdited) {
+          const validDays = Number(state.settings.hieu_luc_ngay || 30);
+          $("fHieuLucDen").value = addDaysIso($("fNgayBg").value, validDays);
+        }
+        if (id === "fGlobalDiscount") {
+          $("quickDiscount").value = $("fGlobalDiscount").value;
+        }
+        if (id === "fVatPercent") {
+          const v = $("fVatPercent").value || "8";
+          if (/^Giá trên đã bao gồm VAT \(\d+%\)\.?$/i.test($("fGhiChu").value.trim())) {
+            $("fGhiChu").value = `Giá trên đã bao gồm VAT (${v}%).`;
+          }
+        }
+        readFormIntoQuote();
+        renderTotalsAndPreview();
+      });
+    });
+
+    $("btnApplyAllDiscount").addEventListener("click", () => {
+      const ck = Number($("fGlobalDiscount").value) || 0;
+      state.quote.chietKhauMacDinh = ck;
+      state.quote.items.forEach((it) => {
+        it.ck = ck;
+        it.giaBan = calcGiaBan(it.giaLe, ck);
+      });
+      renderItemsTable();
+      showToast(`Đã áp dụng chiết khấu ${ck}% cho toàn bộ dòng`, "success");
+    });
+
+    // Quick add autocomplete
+    const quickInput = $("quickSearch");
+    quickInput.addEventListener("input", () => renderAutocomplete(quickInput.value));
+    quickInput.addEventListener("focus", () => {
+      if (quickInput.value.trim()) renderAutocomplete(quickInput.value);
+    });
+    quickInput.addEventListener("keydown", (e) => {
+      const box = $("quickAutocomplete");
+      const isOpen = box.classList.contains("open");
+      if (e.key === "ArrowDown" && isOpen) {
+        e.preventDefault();
+        state.acActiveIdx = Math.min(state.acMatches.length - 1, state.acActiveIdx + 1);
+      } else if (e.key === "ArrowUp" && isOpen) {
+        e.preventDefault();
+        state.acActiveIdx = Math.max(0, state.acActiveIdx - 1);
+      } else if (e.key === "Escape") {
+        box.classList.remove("open");
+        return;
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const exact = findProductByCode(quickInput.value);
+        if (exact) {
+          addProductFromQuickBar(exact);
+        } else if (isOpen && state.acActiveIdx >= 0 && state.acMatches[state.acActiveIdx]) {
+          addProductFromQuickBar(state.acMatches[state.acActiveIdx]);
+        } else {
+          addProductFromQuickBar(null);
+        }
+        return;
+      } else {
+        return;
+      }
+
+      box.querySelectorAll(".ac-item").forEach((el, idx) => {
+        el.classList.toggle("active", idx === state.acActiveIdx);
+        if (idx === state.acActiveIdx) el.scrollIntoView({ block: "nearest" });
+      });
+    });
+
+    $("quickAutocomplete").addEventListener("click", (e) => {
+      const itemEl = e.target.closest(".ac-item");
+      if (!itemEl) return;
+      const idx = Number(itemEl.dataset.acIdx);
+      if (state.acMatches[idx]) addProductFromQuickBar(state.acMatches[idx]);
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".autocomplete-wrap")) {
+        $("quickAutocomplete").classList.remove("open");
+      }
+    });
+
+    $("btnQuickAdd").addEventListener("click", () => addProductFromQuickBar(null));
+
+    $("btnAddBlankRow").addEventListener("click", () => {
+      state.quote.items.push({
+        msp: "",
+        ten: "",
+        bo: "",
+        hoaVan: "",
+        dvt: "Cái",
+        sl: 1,
+        giaLe: 0,
+        ck: Number(state.quote.chietKhauMacDinh || 0),
+        giaBan: 0,
+        matched: true
+      });
+      renderItemsTable();
+    });
+
+    $("btnClearItems").addEventListener("click", () => {
+      if (!state.quote.items.length) return;
+      if (confirm("Xóa toàn bộ danh sách sản phẩm trong báo giá hiện tại?")) {
+        state.quote.items = [];
+        renderItemsTable();
+      }
+    });
+
+    // Table row editing & actions
+    const tbody = $("itemsTbody");
+    tbody.addEventListener("input", (e) => {
+      const tr = e.target.closest("tr[data-idx]");
+      if (!tr) return;
+      const idx = Number(tr.dataset.idx);
+      const field = e.target.dataset.field;
+      const item = state.quote.items[idx];
+      if (!item || !field) return;
+
+      if (field === "sl") {
+        item.sl = Math.max(0, Number(e.target.value) || 0);
+      } else if (field === "giaLe") {
+        item.giaLe = Math.max(0, Number(e.target.value) || 0);
+        item.giaBan = calcGiaBan(item.giaLe, item.ck);
+        tr.querySelector('[data-field="giaBan"]').value = item.giaBan;
+      } else if (field === "ck") {
+        item.ck = Number(e.target.value) || 0;
+        item.giaBan = calcGiaBan(item.giaLe, item.ck);
+        tr.querySelector('[data-field="giaBan"]').value = item.giaBan;
+      } else if (field === "giaBan") {
+        item.giaBan = Math.max(0, Number(e.target.value) || 0);
+        if (item.giaLe > 0) {
+          item.ck = Number(((1 - item.giaBan / item.giaLe) * 100).toFixed(2));
+          tr.querySelector('[data-field="ck"]').value = item.ck;
+        }
+      } else {
+        item[field] = e.target.value;
+      }
+
+      const lineTotal = Math.round((Number(item.sl) || 0) * (Number(item.giaBan) || 0));
+      tr.querySelector(".line-total-cell").textContent =
+        item.sl === 0 || lineTotal === 0 ? "-" : tpl.fmtMoney(lineTotal);
+      renderTotalsAndPreview();
+    });
+
+    tbody.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.dataset.field === "msp") {
+        e.preventDefault();
+        const tr = e.target.closest("tr[data-idx]");
+        if (tr) applyProductToRow(Number(tr.dataset.idx), e.target.value);
+      }
+    });
+
+    tbody.addEventListener("change", (e) => {
+      if (e.target.dataset.field === "msp") {
+        const tr = e.target.closest("tr[data-idx]");
+        if (tr) applyProductToRow(Number(tr.dataset.idx), e.target.value);
+      }
+    });
+
+    tbody.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      const tr = btn.closest("tr[data-idx]");
+      if (!tr) return;
+      const idx = Number(tr.dataset.idx);
+      const act = btn.dataset.action;
+
+      if (act === "del") {
+        state.quote.items.splice(idx, 1);
+        renderItemsTable();
+      } else if (act === "up" && idx > 0) {
+        const tmp = state.quote.items[idx - 1];
+        state.quote.items[idx - 1] = state.quote.items[idx];
+        state.quote.items[idx] = tmp;
+        renderItemsTable();
+      } else if (act === "down" && idx < state.quote.items.length - 1) {
+        const tmp = state.quote.items[idx + 1];
+        state.quote.items[idx + 1] = state.quote.items[idx];
+        state.quote.items[idx] = tmp;
+        renderItemsTable();
+      }
+    });
+
+    // Export, Print, Save, New
+    $("btnExportHtml").addEventListener("click", () => exportHtmlFile());
+    $("btnExportHtml2").addEventListener("click", () => exportHtmlFile());
+    $("btnExportHtml3").addEventListener("click", () => exportHtmlFile());
+    $("btnPrintPdf").addEventListener("click", printQuotePdf);
+    $("btnPrintPdf2").addEventListener("click", printQuotePdf);
+
+    $("btnNewQuote").addEventListener("click", () => {
+      state.validityManuallyEdited = false;
+      state.quote = createEmptyQuote(state.settings);
+      fillFormFromQuote();
+      renderItemsTable();
+      showToast("Đã tạo form báo giá mới");
+    });
+
+    $("btnSaveQuote").addEventListener("click", async () => {
+      readFormIntoQuote();
+      renderTotalsAndPreview(true);
+      const btn = $("btnSaveQuote");
+      btn.disabled = true;
+      try {
+        const res = await api.saveQuote(state.quote);
+        state.quotes = res.quotes;
+        renderHistoryTable();
+        showToast(
+          res.synced
+            ? "Đã lưu báo giá lên Google Sheets!"
+            : "Đã lưu vào trình duyệt (kết nối Apps Script để đồng bộ Google Sheets)",
+          "success"
+        );
+      } catch (err) {
+        showToast("Lỗi lưu Google Sheets: " + err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("btnSaveDefaults").addEventListener("click", async () => {
+      readFormIntoQuote();
+      const updated = Object.assign({}, state.settings, {
+        ten_nvkd: state.quote.tenNvkd,
+        tel_nvkd: state.quote.telNvkd,
+        email_nvkd: state.quote.emailNvkd,
+        chiet_khau_mac_dinh: String(state.quote.chietKhauMacDinh),
+        vat_percent: String(state.quote.vatPercent),
+        ghi_chu: state.quote.ghiChu,
+        pttt_title: state.quote.ptttTitle,
+        pttt_line1: state.quote.ptttLine1,
+        pttt_line2: state.quote.ptttLine2,
+        tk_ten: state.quote.tkTen,
+        tk_so: state.quote.tkSo,
+        dia_diem_giao_hang: state.quote.diaDiemGiaoHang,
+        dia_danh_ky: state.quote.diaDanhKy
+      });
+      try {
+        const res = await api.saveSettings(updated);
+        state.settings = res.settings;
+        showToast(
+          res.synced
+            ? "Đã lưu thông tin NVKD & điều khoản lên Google Sheets!"
+            : "Đã lưu mặc định trên máy (cấu hình Apps Script để lưu lên Google Sheets)",
+          "success"
+        );
+      } catch (err) {
+        showToast("Lỗi lưu cấu hình: " + err.message, "error");
+      }
+    });
+
+    // Modals
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $(btn.dataset.closeModal).classList.remove("open");
+      });
+    });
+
+    $("btnOpenBulk").addEventListener("click", () => {
+      $("bulkModal").classList.add("open");
+      $("bulkTextarea").focus();
+    });
+
+    $("btnProcessBulk").addEventListener("click", () => {
+      const raw = $("bulkTextarea").value;
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) {
+        showToast("Chưa có dòng nào để thêm", "error");
+        return;
+      }
+      let added = 0;
+      const missing = [];
+      const ck = Number(state.quote.chietKhauMacDinh || 0);
+
+      for (const line of lines) {
+        const parts = line.split(/[\t,; ]+/).filter(Boolean);
+        const msp = parts[0];
+        const qty = parts[1] != null && !Number.isNaN(Number(parts[1])) ? Number(parts[1]) : 1;
+        const found = findProductByCode(msp);
+        if (found) {
+          state.quote.items.push(makeQuoteItem(found, qty, ck));
+          added++;
+        } else {
+          missing.push(msp);
+          state.quote.items.push({
+            msp,
+            ten: "",
+            bo: "",
+            hoaVan: "",
+            dvt: "Cái",
+            sl: qty,
+            giaLe: 0,
+            ck,
+            giaBan: 0,
+            matched: false
+          });
+        }
+      }
+
+      $("bulkModal").classList.remove("open");
+      $("bulkTextarea").value = "";
+      renderItemsTable();
+      if (missing.length) {
+        showToast(`Đã thêm ${added} mã khớp; ${missing.length} mã chưa thấy: ${missing.slice(0, 3).join(", ")}`, "error");
+      } else {
+        showToast(`Đã thêm ${added} sản phẩm vào báo giá`, "success");
+      }
+    });
+
+    $("btnOpenConfig").addEventListener("click", async () => {
+      await initConfigModal();
+      $("configModal").classList.add("open");
+    });
+
+    $("btnSyncNow").addEventListener("click", loadInitialData);
+
+    $("btnTestScript").addEventListener("click", async () => {
+      const url = $("fAppsScriptUrl").value.trim();
+      $("scriptTestResult").textContent = "Đang kiểm tra kết nối...";
+      try {
+        const res = await api.testConnection(url);
+        $("scriptTestResult").textContent = `Kết nối thành công! Sheet "${res.spreadsheetName}" — ${res.productCount} sản phẩm.`;
+        $("scriptTestResult").style.color = "#15803d";
+      } catch (err) {
+        $("scriptTestResult").textContent = `Lỗi kết nối: ${err.message}`;
+        $("scriptTestResult").style.color = "#b91c1c";
+      }
+    });
+
+    $("btnSaveScriptUrl").addEventListener("click", async () => {
+      api.setAppsScriptUrl($("fAppsScriptUrl").value.trim());
+      $("configModal").classList.remove("open");
+      await loadInitialData();
+      showToast("Đã cập nhật URL Apps Script", "success");
+    });
+
+    $("btnCopyGasCode").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($("gasCodePreview").value);
+        showToast("Đã sao chép mã Code.gs", "success");
+      } catch {
+        $("gasCodePreview").select();
+        document.execCommand("copy");
+        showToast("Đã sao chép mã Code.gs", "success");
+      }
+    });
+
+    // History search & actions
+    $("historySearch").addEventListener("input", renderHistoryTable);
+    $("historyTbody").addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-hact]");
+      if (!btn) return;
+      const tr = btn.closest("tr[data-qid]");
+      if (!tr) return;
+      const id = tr.dataset.qid;
+      const record = state.quotes.find((q) => q.id === id);
+      if (!record) return;
+      const act = btn.dataset.hact;
+
+      if (act === "load") {
+        state.quote = JSON.parse(JSON.stringify(record.payload || record));
+        fillFormFromQuote();
+        renderItemsTable();
+        document.querySelector('.tab-btn[data-tab="editor"]').click();
+        showToast(`Đã mở báo giá ${record.soBg}`);
+      } else if (act === "dup") {
+        const copy = JSON.parse(JSON.stringify(record.payload || record));
+        copy.id = newQuoteId();
+        copy.ngayBg = isoToday();
+        copy.soBg = tpl.formatDmy(copy.ngayBg);
+        copy.hieuLucDen = addDaysIso(copy.ngayBg, Number(state.settings.hieu_luc_ngay || 30));
+        state.quote = copy;
+        fillFormFromQuote();
+        renderItemsTable();
+        document.querySelector('.tab-btn[data-tab="editor"]').click();
+        showToast("Đã nhân bản sang báo giá mới", "success");
+      } else if (act === "html") {
+        exportHtmlFile(record.payload || record);
+      } else if (act === "del") {
+        if (!confirm(`Xóa báo giá "${record.soBg} - ${record.tenKhachHang}"?`)) return;
+        try {
+          const res = await api.deleteQuote(id);
+          state.quotes = res.quotes;
+          renderHistoryTable();
+          showToast("Đã xóa báo giá", "success");
+        } catch (err) {
+          showToast("Lỗi xóa trên Google Sheets: " + err.message, "error");
+        }
+      }
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    bindEvents();
+    loadInitialData();
+  });
+})();

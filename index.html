@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tạo Báo Giá Minh Long I — Google Sheets</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">ML</div>
+      <div>
+        <h1>Báo Giá Minh Long I</h1>
+        <div class="brand-sub">Dữ liệu Google Sheets • Tự động tra mã &amp; xuất HTML chuẩn mẫu</div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span id="syncStatusPill" class="status-pill">Đang tải danh mục...</span>
+      <button type="button" id="btnSyncNow" class="btn btn-ghost-light btn-sm">Đồng bộ Sheet</button>
+      <button type="button" id="btnOpenConfig" class="btn btn-ghost-light btn-sm">Cấu hình Google Sheets</button>
+      <button type="button" id="btnSaveQuote" class="btn btn-success btn-sm">Lưu báo giá</button>
+      <button type="button" id="btnExportHtml" class="btn btn-primary btn-sm">Xuất file HTML</button>
+      <button type="button" id="btnPrintPdf" class="btn btn-outline btn-sm">In / Lưu PDF</button>
+    </div>
+  </header>
+
+  <nav class="subnav">
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="editor">Soạn báo giá</button>
+      <button type="button" class="tab-btn" data-tab="preview">Xem trước mẫu A4</button>
+      <button type="button" class="tab-btn" data-tab="history">Lịch sử báo giá (<span id="historyCount">0</span>)</button>
+    </div>
+    <div class="subnav-right">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#475569;cursor:pointer;">
+        <input type="checkbox" id="chkSidePreview">
+        Hiện xem trước song song
+      </label>
+      <button type="button" id="btnNewQuote" class="btn btn-outline btn-sm">+ Báo giá mới</button>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: EDITOR -->
+    <section id="tab-editor" class="tab-panel active">
+      <div id="editorSplitLayout" class="split-layout">
+        <div>
+          <!-- Customer & Rep Info -->
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">1. Thông tin Báo giá &amp; Khách hàng</h2>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <label for="fFontStyle" style="font-size:12px;color:#475569;font-weight:600;">Font báo giá:</label>
+                <select id="fFontStyle" class="select" style="width:auto;padding:4px 8px;font-size:12.5px;">
+                  <option value="classic">Font chuẩn mẫu (Times New Roman)</option>
+                  <option value="modern">Font hiện đại (Be Vietnam Pro)</option>
+                </select>
+                <label for="fDateFormat" style="font-size:12px;color:#475569;font-weight:600;">Định dạng ngày:</label>
+                <select id="fDateFormat" class="select" style="width:auto;padding:4px 8px;font-size:12.5px;">
+                  <option value="en">Tiếng Anh (như mẫu PDF)</option>
+                  <option value="vi">dd/mm/yyyy (Tiếng Việt)</option>
+                </select>
+                <button type="button" id="btnSaveDefaults" class="btn btn-outline btn-sm">Lưu thông tin NVKD mặc định</button>
+              </div>
+            </div>
+
+            <div class="grid-form">
+              <div class="field">
+                <label for="fSoBg">Số BG</label>
+                <input type="text" id="fSoBg" class="input" placeholder="VD: 04/08/2026">
+              </div>
+              <div class="field">
+                <label for="fNgayBg">Ngày báo giá</label>
+                <input type="date" id="fNgayBg" class="input">
+              </div>
+              <div class="field">
+                <label for="fHieuLucDen">Hiệu lực đến ngày</label>
+                <input type="date" id="fHieuLucDen" class="input">
+              </div>
+              <div class="field">
+                <label for="fVatPercent">VAT (%)</label>
+                <input type="number" id="fVatPercent" class="input" min="0" max="100" step="1" value="8">
+              </div>
+
+              <div class="field span-2">
+                <label for="fTenKhachHang">Tên khách hàng</label>
+                <input type="text" id="fTenKhachHang" class="input" placeholder="VD: Công ty TNHH HALORA">
+              </div>
+              <div class="field">
+                <label for="fNguoiLienHe">Người liên hệ (Kính gửi)</label>
+                <input type="text" id="fNguoiLienHe" class="input" placeholder="VD: Anh/Chị ...">
+              </div>
+              <div class="field">
+                <label for="fTelKh">Tel khách hàng</label>
+                <input type="text" id="fTelKh" class="input" placeholder="Số điện thoại khách hàng">
+              </div>
+
+              <div class="field span-2">
+                <label for="fDiaChi">Địa chỉ khách hàng</label>
+                <input type="text" id="fDiaChi" class="input" placeholder="Địa chỉ giao hàng / công ty">
+              </div>
+              <div class="field">
+                <label for="fTenNvkd">Tên NVKD</label>
+                <input type="text" id="fTenNvkd" class="input" placeholder="Tên nhân viên kinh doanh">
+              </div>
+              <div class="field">
+                <label for="fTelNvkd">Tel NVKD</label>
+                <input type="text" id="fTelNvkd" class="input" placeholder="SĐT nhân viên kinh doanh">
+              </div>
+
+              <div class="field span-2">
+                <label for="fEmailNvkd">Email NVKD</label>
+                <input type="email" id="fEmailNvkd" class="input" placeholder="email@minhlong.com">
+              </div>
+              <div class="field">
+                <label for="fGlobalDiscount">Chiết khấu mặc định (%)</label>
+                <div style="display:flex;gap:6px;">
+                  <input type="number" id="fGlobalDiscount" class="input" min="0" max="100" step="0.5" value="10">
+                  <button type="button" id="btnApplyAllDiscount" class="btn btn-outline btn-sm" title="Áp dụng % chiết khấu này cho toàn bộ các dòng">Áp dụng tất cả</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="fDiaDanhKy">Địa danh ngày ký</label>
+                <input type="text" id="fDiaDanhKy" class="input" placeholder="Tp.Hà Nội">
+              </div>
+            </div>
+
+            <details class="terms-details" style="margin-top:12px;">
+              <summary>Tùy chỉnh Ghi chú, Thanh toán &amp; Thông tin chuyển khoản (đã điền sẵn theo mẫu)</summary>
+              <div class="grid-form" style="margin-top:10px;">
+                <div class="field span-2">
+                  <label for="fGhiChu">Ghi chú</label>
+                  <input type="text" id="fGhiChu" class="input">
+                </div>
+                <div class="field span-2">
+                  <label for="fDiaDiemGiaoHang">Địa điểm giao hàng</label>
+                  <input type="text" id="fDiaDiemGiaoHang" class="input">
+                </div>
+                <div class="field span-2">
+                  <label for="fPtttTitle">Phương thức thanh toán (tiêu đề)</label>
+                  <input type="text" id="fPtttTitle" class="input">
+                </div>
+                <div class="field span-2">
+                  <label for="fPtttLine1">Thanh toán dòng 1</label>
+                  <input type="text" id="fPtttLine1" class="input">
+                </div>
+                <div class="field span-2">
+                  <label for="fPtttLine2">Thanh toán dòng 2</label>
+                  <input type="text" id="fPtttLine2" class="input">
+                </div>
+                <div class="field span-2">
+                  <label for="fTkTen">Tên tài khoản chuyển khoản</label>
+                  <input type="text" id="fTkTen" class="input">
+                </div>
+                <div class="field span-2">
+                  <label for="fTkSo">Số tài khoản &amp; Ngân hàng</label>
+                  <input type="text" id="fTkSo" class="input">
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Products Table -->
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">2. Danh sách sản phẩm báo giá</h2>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" id="btnOpenBulk" class="btn btn-outline btn-sm">Nhập nhanh nhiều mã</button>
+                <button type="button" id="btnAddBlankRow" class="btn btn-outline btn-sm">+ Thêm dòng trống</button>
+                <button type="button" id="btnClearItems" class="btn btn-danger-soft btn-sm">Xóa hết dòng</button>
+              </div>
+            </div>
+
+            <div class="quick-add-box">
+              <div class="quick-add-row">
+                <div class="field autocomplete-wrap">
+                  <label for="quickSearch">Tìm &amp; điền mã sản phẩm (MSP hoặc tên hàng)</label>
+                  <input type="text" id="quickSearch" class="input" autocomplete="off" placeholder="Nhập mã MSP (vd: 031199000) hoặc tên sản phẩm...">
+                  <div id="quickAutocomplete" class="autocomplete-list"></div>
+                </div>
+                <div class="field">
+                  <label for="quickQty">Số lượng</label>
+                  <input type="number" id="quickQty" class="input" min="0" step="1" value="1">
+                </div>
+                <div class="field">
+                  <label for="quickDiscount">CK (%)</label>
+                  <input type="number" id="quickDiscount" class="input" min="0" max="100" step="0.5" value="10">
+                </div>
+                <button type="button" id="btnQuickAdd" class="btn btn-primary">+ Thêm vào bảng</button>
+              </div>
+              <div id="matchedPreview" class="matched-preview">
+                <img id="matchedPreviewImg" src="" alt="" referrerpolicy="no-referrer">
+                <div id="matchedPreviewText"></div>
+              </div>
+            </div>
+
+            <div class="table-scroll">
+              <table class="editor-table">
+                <thead>
+                  <tr>
+                    <th style="width:36px;">STT</th>
+                    <th style="width:116px;">MÃ HÀNG</th>
+                    <th style="min-width:170px;">TÊN HÀNG</th>
+                    <th style="width:92px;">BỘ</th>
+                    <th style="width:92px;">HOA VĂN</th>
+                    <th style="width:54px;">ĐVT</th>
+                    <th style="width:66px;">SL</th>
+                    <th style="width:68px;">HÌNH ẢNH</th>
+                    <th style="width:96px;">GIÁ LẺ (-VAT)</th>
+                    <th style="width:64px;">CK %</th>
+                    <th style="width:96px;">GIÁ BÁN (-VAT)</th>
+                    <th style="width:104px;">THÀNH TIỀN</th>
+                    <th style="width:82px;">THAO TÁC</th>
+                  </tr>
+                </thead>
+                <tbody id="itemsTbody"></tbody>
+              </table>
+            </div>
+
+            <div class="totals-bar">
+              <div class="totals-stats">
+                <div class="stat-item">
+                  <span class="stat-label">Tổng số lượng</span>
+                  <span id="statTotalQty" class="stat-value">0</span>
+                </div>
+                <div class="stat-item">
+                  <span class="stat-label">Tổng tiền (-VAT)</span>
+                  <span id="statSubtotal" class="stat-value">0</span>
+                </div>
+                <div class="stat-item">
+                  <span class="stat-label">VAT (<span id="statVatLabel">8</span>%)</span>
+                  <span id="statVat" class="stat-value">0</span>
+                </div>
+                <div class="stat-item">
+                  <span class="stat-label">Tổng tiền thanh toán</span>
+                  <span id="statGrandTotal" class="stat-value grand">0</span>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" id="btnExportHtml2" class="btn btn-primary">Xuất file HTML</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Optional Side-by-Side Live Preview -->
+        <div id="sidePreviewCard" class="card preview-card" style="display:none;">
+          <div class="card-header">
+            <h2 class="card-title">Xem trước trực tiếp</h2>
+            <button type="button" id="btnRefreshPreview" class="btn btn-outline btn-sm">Làm mới</button>
+          </div>
+          <iframe id="sidePreviewFrame" class="preview-iframe" title="Xem trước báo giá"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: FULL PREVIEW -->
+    <section id="tab-preview" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Bản xem trước chuẩn form mẫu A4</h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btnExportHtml3" class="btn btn-primary btn-sm">Tải xuống file .HTML</button>
+            <button type="button" id="btnPrintPdf2" class="btn btn-outline btn-sm">In / Lưu PDF</button>
+          </div>
+        </div>
+        <iframe id="fullPreviewFrame" class="preview-iframe full" title="Xem trước toàn trang"></iframe>
+      </div>
+    </section>
+
+    <!-- TAB 3: HISTORY -->
+    <section id="tab-history" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Lịch sử báo giá đã lưu</h2>
+          <input type="text" id="historySearch" class="input" style="max-width:300px;" placeholder="Tìm theo Số BG, Tên khách hàng...">
+        </div>
+        <div class="table-scroll">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>Số BG</th>
+                <th>Ngày</th>
+                <th>Khách hàng</th>
+                <th>Người liên hệ</th>
+                <th>NVKD</th>
+                <th style="text-align:right;">Tổng SL</th>
+                <th style="text-align:right;">Tổng thanh toán</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="historyTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: BULK PASTE -->
+  <div id="bulkModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Nhập nhanh nhiều mã sản phẩm</h2>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="bulkModal">Đóng</button>
+      </div>
+      <p class="muted-note" style="margin-top:0;">
+        Dán từng dòng theo định dạng: <code>MÃ_SẢN_PHẨM [khoảng trắng / tab / dấu phẩy] SỐ_LƯỢNG</code> (copy trực tiếp từ Excel hoặc Zalo). Nếu bỏ trống số lượng sẽ mặc định là 1.
+      </p>
+      <textarea id="bulkTextarea" class="textarea" rows="10" placeholder="582285000&#9;80&#10;582585000&#9;100&#10;031199000&#9;110"></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button type="button" class="btn btn-outline" data-close-modal="bulkModal">Hủy</button>
+        <button type="button" id="btnProcessBulk" class="btn btn-primary">Thêm tất cả vào báo giá</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GOOGLE SHEETS CONFIG -->
+  <div id="configModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Kết nối &amp; Cấu hình Google Sheets</h2>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="configModal">Đóng</button>
+      </div>
+
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:12px;margin-bottom:14px;">
+        <div style="font-weight:700;color:#1e3a8a;margin-bottom:4px;">Google Sheet dữ liệu của bạn:</div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <a id="sheetLink" href="#" target="_blank" rel="noopener" style="word-break:break-all;font-weight:600;color:#0f6cbd;"></a>
+        </div>
+        <div class="muted-note" style="margin-top:4px;">
+          Sheet đã có sẵn 3 tab: <b>SanPham</b> (10,566 mã hàng), <b>LichSuBaoGia</b> và <b>CauHinh</b>.
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom:12px;">
+        <label for="fAppsScriptUrl">Google Apps Script Web App URL (để đọc &amp; lưu trực tiếp với Google Sheets)</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input type="url" id="fAppsScriptUrl" class="input" style="flex:1;min-width:260px;" placeholder="https://script.google.com/macros/s/.../exec">
+          <button type="button" id="btnTestScript" class="btn btn-outline">Kiểm tra</button>
+          <button type="button" id="btnSaveScriptUrl" class="btn btn-primary">Lưu &amp; Đồng bộ</button>
+        </div>
+        <div id="scriptTestResult" class="muted-note" style="margin-top:4px;"></div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <strong>Hướng dẫn bật đồng bộ Google Sheets (chỉ làm 1 lần):</strong>
+          <button type="button" id="btnCopyGasCode" class="btn btn-outline btn-sm">Sao chép mã Code.gs</button>
+        </div>
+        <ol style="margin:6px 0 10px 18px;padding:0;font-size:13px;line-height:1.55;">
+          <li>Mở link Google Sheet ở trên &rarr; chọn menu <b>Tiện ích mở rộng (Extensions)</b> &rarr; <b>Apps Script</b>.</li>
+          <li>Xóa code mặc định, dán toàn bộ đoạn mã bên dưới vào <code>Code.gs</code> và bấm Lưu (Ctrl+S).</li>
+          <li>Bấm <b>Triển khai (Deploy)</b> &rarr; <b>Tùy chọn triển khai mới (New deployment)</b> &rarr; Chọn loại <b>Ứng dụng web (Web app)</b>.</li>
+          <li>Mục <i>Thực thi dưới dạng</i> chọn <b>Tôi (Me)</b>, mục <i>Người có quyền truy cập</i> chọn <b>Bất kỳ ai (Anyone)</b> &rarr; bấm Triển khai &rarr; dán URL Web App vào ô phía trên.</li>
+        </ol>
+        <textarea id="gasCodePreview" class="code-box" readonly></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/header-asset.js"></script>
+  <script src="./js/products-data.js"></script>
+  <script src="./js/gas-code.js"></script>
+  <script src="./js/sheets-api.js"></script>
+  <script src="./js/quotation-template.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

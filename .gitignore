@@ -1,0 +1,6 @@
+*.xlsx
+*.pdf
+data/upload_chunks/
+__pycache__/
+.DS_Store
+Thumbs.db
