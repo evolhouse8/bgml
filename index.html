@@ -34,7 +34,7 @@
     <div class="tabs">
       <button type="button" class="tab-btn active" data-tab="editor">Soạn báo giá</button>
       <button type="button" class="tab-btn" data-tab="preview">Xem trước mẫu A4</button>
-      <button type="button" class="tab-btn" data-tab="history">Lịch sử báo giá (<span id="historyCount">0</span>)</button>
+      <button type="button" class="tab-btn" data-tab="history">Lịch sử báo giá <span id="historyTabBadge">🔒</span></button>
     </div>
     <div class="subnav-right">
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#475569;cursor:pointer;">
@@ -266,12 +266,33 @@
       </div>
     </section>
 
-    <!-- TAB 3: HISTORY -->
+    <!-- TAB 3: HISTORY (ADMIN ONLY) -->
     <section id="tab-history" class="tab-panel">
-      <div class="card">
+      <div id="historyLockedView" class="card admin-lock-card">
+        <div class="admin-lock-icon" aria-hidden="true">🔒</div>
+        <h2 class="card-title" style="font-size:18px;margin-bottom:6px;">Khu vực dành riêng cho Admin</h2>
+        <p class="muted-note" style="max-width:440px;margin:0 auto 16px;">
+          Chỉ quản trị viên mới có quyền xem lại, mở sửa, xuất lại hoặc xóa các báo giá cũ đã lưu.
+        </p>
+        <form id="adminLoginForm" class="admin-login-form">
+          <input type="password" id="fAdminPassword" class="input" placeholder="Nhập mật khẩu Admin..." autocomplete="current-password" required>
+          <button type="submit" id="btnAdminLogin" class="btn btn-primary">Đăng nhập Admin</button>
+        </form>
+        <div id="adminLoginError" class="error-text" style="display:none;"></div>
+      </div>
+
+      <div id="historyAdminView" class="card" style="display:none;">
         <div class="card-header">
-          <h2 class="card-title">Lịch sử báo giá đã lưu</h2>
-          <input type="text" id="historySearch" class="input" style="max-width:300px;" placeholder="Tìm theo Số BG, Tên khách hàng...">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 class="card-title">Lịch sử báo giá đã lưu</h2>
+            <span class="admin-badge">Admin</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <input type="text" id="historySearch" class="input" style="width:240px;" placeholder="Tìm theo Số BG, Tên khách hàng...">
+            <button type="button" id="btnRefreshQuotes" class="btn btn-outline btn-sm">Tải lại</button>
+            <button type="button" id="btnOpenChangePwd" class="btn btn-outline btn-sm">Đổi mật khẩu</button>
+            <button type="button" id="btnAdminLogout" class="btn btn-danger-soft btn-sm">Đăng xuất</button>
+          </div>
         </div>
         <div class="table-scroll">
           <table class="history-table">
@@ -353,6 +374,35 @@
         </ol>
         <textarea id="gasCodePreview" class="code-box" readonly></textarea>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CHANGE ADMIN PASSWORD -->
+  <div id="changePwdModal" class="modal-backdrop">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-header">
+        <h2>Đổi mật khẩu Admin</h2>
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="changePwdModal">Đóng</button>
+      </div>
+      <form id="changePwdForm" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="field">
+          <label for="fCurrAdminPwd">Mật khẩu hiện tại</label>
+          <input type="password" id="fCurrAdminPwd" class="input" required>
+        </div>
+        <div class="field">
+          <label for="fNewAdminPwd">Mật khẩu mới (ít nhất 4 ký tự)</label>
+          <input type="password" id="fNewAdminPwd" class="input" minlength="4" required>
+        </div>
+        <div class="field">
+          <label for="fConfirmAdminPwd">Nhập lại mật khẩu mới</label>
+          <input type="password" id="fConfirmAdminPwd" class="input" minlength="4" required>
+        </div>
+        <div id="changePwdError" class="error-text" style="display:none;text-align:left;"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+          <button type="button" class="btn btn-outline" data-close-modal="changePwdModal">Hủy</button>
+          <button type="submit" id="btnSaveAdminPwd" class="btn btn-primary">Lưu mật khẩu mới</button>
+        </div>
+      </form>
     </div>
   </div>
 

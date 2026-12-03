@@ -8,6 +8,7 @@
     productMap: new Map(),
     searchIndex: [],
     quotes: [],
+    isAdmin: false,
     settings: Object.assign({}, cfg.DEFAULT_SETTINGS),
     syncMode: "local",
     quote: null,
@@ -525,14 +526,29 @@
   }
 
   function renderHistoryTable() {
-    $("historyCount").textContent = state.quotes.length;
+    const badge = $("historyTabBadge");
+    const lockedView = $("historyLockedView");
+    const adminView = $("historyAdminView");
+    const tbody = $("historyTbody");
+
+    if (!state.isAdmin) {
+      if (badge) badge.textContent = "🔒";
+      if (lockedView) lockedView.style.display = "block";
+      if (adminView) adminView.style.display = "none";
+      if (tbody) tbody.innerHTML = "";
+      return;
+    }
+
+    if (badge) badge.textContent = `(${state.quotes.length})`;
+    if (lockedView) lockedView.style.display = "none";
+    if (adminView) adminView.style.display = "block";
+
     const q = foldVi($("historySearch").value).trim();
     const list = state.quotes.filter((item) => {
       if (!q) return true;
       return foldVi(`${item.soBg} ${item.tenKhachHang} ${item.nguoiLienHe} ${item.tenNvkd}`).includes(q);
     });
 
-    const tbody = $("historyTbody");
     if (!list.length) {
       tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;">Chưa có báo giá nào được lưu.</td></tr>`;
       return;
@@ -575,8 +591,20 @@
       const res = await api.bootstrap();
       buildProductIndex(res.products);
       state.settings = res.settings;
-      state.quotes = res.quotes || [];
+      state.quotes = [];
+      state.isAdmin = false;
       updateStatusPill(res.mode, res.message);
+
+      if (api.isAdminLoggedIn()) {
+        try {
+          state.quotes = await api.fetchAdminQuotes();
+          state.isAdmin = true;
+        } catch {
+          api.adminLogout();
+          state.isAdmin = false;
+          state.quotes = [];
+        }
+      }
 
       // Restore draft or create new quote
       let draft = null;
@@ -866,12 +894,14 @@
       btn.disabled = true;
       try {
         const res = await api.saveQuote(state.quote);
-        state.quotes = res.quotes;
-        renderHistoryTable();
+        if (state.isAdmin) {
+          state.quotes = res.quotes;
+          renderHistoryTable();
+        }
         showToast(
           res.synced
             ? "Đã lưu báo giá lên Google Sheets!"
-            : "Đã lưu vào trình duyệt (kết nối Apps Script để đồng bộ Google Sheets)",
+            : "Đã lưu báo giá thành công (kết nối Apps Script để đồng bộ Google Sheets)",
           "success"
         );
       } catch (err) {
@@ -1008,9 +1038,107 @@
       }
     });
 
+    // Admin History Login / Logout / Refresh / Change Password
+    $("adminLoginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pwdInput = $("fAdminPassword");
+      const errEl = $("adminLoginError");
+      const btn = $("btnAdminLogin");
+      errEl.style.display = "none";
+      btn.disabled = true;
+      btn.textContent = "Đang kiểm tra...";
+      try {
+        const res = await api.adminLogin(pwdInput.value);
+        state.isAdmin = true;
+        state.quotes = res.quotes || [];
+        pwdInput.value = "";
+        renderHistoryTable();
+        showToast(`Đã đăng nhập Admin (${state.quotes.length} báo giá)`, "success");
+      } catch (err) {
+        state.isAdmin = false;
+        state.quotes = [];
+        errEl.textContent = err.message || "Mật khẩu Admin không đúng";
+        errEl.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Đăng nhập Admin";
+      }
+    });
+
+    $("btnAdminLogout").addEventListener("click", () => {
+      api.adminLogout();
+      state.isAdmin = false;
+      state.quotes = [];
+      $("historySearch").value = "";
+      renderHistoryTable();
+      showToast("Đã khóa lại Lịch sử báo giá");
+    });
+
+    $("btnRefreshQuotes").addEventListener("click", async () => {
+      if (!state.isAdmin) return;
+      const btn = $("btnRefreshQuotes");
+      btn.disabled = true;
+      try {
+        state.quotes = await api.fetchAdminQuotes();
+        renderHistoryTable();
+        showToast("Đã tải lại danh sách báo giá", "success");
+      } catch (err) {
+        api.adminLogout();
+        state.isAdmin = false;
+        state.quotes = [];
+        renderHistoryTable();
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("btnOpenChangePwd").addEventListener("click", () => {
+      $("fCurrAdminPwd").value = "";
+      $("fNewAdminPwd").value = "";
+      $("fConfirmAdminPwd").value = "";
+      $("changePwdError").style.display = "none";
+      $("changePwdModal").classList.add("open");
+      $("fCurrAdminPwd").focus();
+    });
+
+    $("changePwdForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const curr = $("fCurrAdminPwd").value;
+      const next = $("fNewAdminPwd").value.trim();
+      const confirmPwd = $("fConfirmAdminPwd").value.trim();
+      const errEl = $("changePwdError");
+      const btn = $("btnSaveAdminPwd");
+
+      errEl.style.display = "none";
+      if (next.length < 4) {
+        errEl.textContent = "Mật khẩu mới phải có ít nhất 4 ký tự";
+        errEl.style.display = "block";
+        return;
+      }
+      if (next !== confirmPwd) {
+        errEl.textContent = "Mật khẩu nhập lại không khớp";
+        errEl.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true;
+      try {
+        await api.changeAdminPassword(curr, next);
+        $("changePwdModal").classList.remove("open");
+        showToast("Đã đổi mật khẩu Admin thành công!", "success");
+      } catch (err) {
+        errEl.textContent = err.message || "Không thể đổi mật khẩu";
+        errEl.style.display = "block";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // History search & actions
     $("historySearch").addEventListener("input", renderHistoryTable);
     $("historyTbody").addEventListener("click", async (e) => {
+      if (!state.isAdmin) return;
       const btn = e.target.closest("button[data-hact]");
       if (!btn) return;
       const tr = btn.closest("tr[data-qid]");

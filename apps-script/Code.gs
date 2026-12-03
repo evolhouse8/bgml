@@ -10,6 +10,60 @@
  */
 
 var FALLBACK_SPREADSHEET_ID = "1zFyuoilawTcTmjXGaNyMf06ANJdiF8U8iOuSkPq3INM";
+var DEFAULT_ADMIN_HASH = "ccf43a0f99e500a8374dcaf7ddd3de0b4c883c93af3b83b1a822258ec2dc905d";
+
+function sha256Hex_(str) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str || ""), Utilities.Charset.UTF_8);
+  var out = [];
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i];
+    if (b < 0) b += 256;
+    var h = b.toString(16);
+    out.push(h.length === 1 ? "0" + h : h);
+  }
+  return out.join("");
+}
+
+function getConfiguredAdminPassword_(ss) {
+  var sheet = ss.getSheetByName("CauHinh");
+  if (!sheet || sheet.getLastRow() < 2) return "";
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getDisplayValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim() === "admin_password") {
+      return String(rows[i][1] || "").trim();
+    }
+  }
+  return "";
+}
+
+function verifyAdmin_(ss, inputPassword) {
+  var pwd = String(inputPassword == null ? "" : inputPassword);
+  if (!pwd) return false;
+  var configured = getConfiguredAdminPassword_(ss);
+  if (configured) {
+    return pwd === configured || sha256Hex_(pwd) === configured;
+  }
+  return sha256Hex_(pwd) === DEFAULT_ADMIN_HASH;
+}
+
+function updateAdminPassword_(ss, newPassword) {
+  var sheet = ss.getSheetByName("CauHinh");
+  if (!sheet) throw new Error("Không tìm thấy sheet CauHinh");
+  var clean = String(newPassword || "").trim();
+  if (clean.length < 4) throw new Error("Mật khẩu mới phải có ít nhất 4 ký tự");
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    var keys = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+    for (var i = 0; i < keys.length; i++) {
+      if (String(keys[i][0] || "").trim() === "admin_password") {
+        sheet.getRange(i + 2, 2).setValue(clean);
+        return true;
+      }
+    }
+  }
+  sheet.appendRow(["admin_password", clean, "Mật khẩu Admin xem lịch sử báo giá (chỉ kiểm tra ở máy chủ, không gửi ra web)"]);
+  return true;
+}
 
 function getSpreadsheet_() {
   var active = SpreadsheetApp.getActiveSpreadsheet();
@@ -43,7 +97,7 @@ function doGet(e) {
     }
 
     if (action === "quotes") {
-      return jsonResponse_({ ok: true, quotes: readQuotes_(ss) });
+      return jsonResponse_({ ok: false, unauthorized: true, error: "Yêu cầu đăng nhập Admin" });
     }
 
     if (action === "settings") {
@@ -70,13 +124,12 @@ function doGet(e) {
       return jsonResponse_({ ok: false, error: "HTTP " + code });
     }
 
-    // Default: bootstrap (products + settings + quotes)
+    // Default: bootstrap (chỉ trả về products và settings công khai; quotes yêu cầu đăng nhập Admin)
     return jsonResponse_({
       ok: true,
       spreadsheetName: ss.getName(),
       products: readProducts_(ss),
-      settings: readSettings_(ss),
-      quotes: readQuotes_(ss)
+      settings: readSettings_(ss)
     });
   } catch (err) {
     return jsonResponse_({ ok: false, error: err && err.message ? err.message : String(err) });
@@ -90,12 +143,30 @@ function doPost(e) {
     var action = body.action || "";
     var ss = getSpreadsheet_();
 
+    if (action === "adminLogin" || action === "getQuotes") {
+      if (!verifyAdmin_(ss, body.password)) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: "Mật khẩu Admin không đúng" });
+      }
+      return jsonResponse_({ ok: true, quotes: readQuotes_(ss) });
+    }
+
+    if (action === "changeAdminPassword") {
+      if (!verifyAdmin_(ss, body.password)) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: "Mật khẩu Admin hiện tại không đúng" });
+      }
+      updateAdminPassword_(ss, body.newPassword);
+      return jsonResponse_({ ok: true });
+    }
+
     if (action === "saveQuote") {
       var id = saveQuote_(ss, body.quote || {});
       return jsonResponse_({ ok: true, id: id });
     }
 
     if (action === "deleteQuote") {
+      if (!verifyAdmin_(ss, body.password)) {
+        return jsonResponse_({ ok: false, unauthorized: true, error: "Chỉ Admin mới có quyền xóa báo giá" });
+      }
       var deleted = deleteQuote_(ss, String(body.id || ""));
       return jsonResponse_({ ok: true, deleted: deleted });
     }
@@ -149,7 +220,7 @@ function readSettings_(ss) {
   var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getDisplayValues();
   for (var i = 0; i < rows.length; i++) {
     var key = String(rows[i][0] || "").trim();
-    if (!key) continue;
+    if (!key || key === "admin_password") continue;
     settings[key] = rows[i][1];
   }
   return settings;
@@ -168,6 +239,7 @@ function saveSettings_(ss, settings) {
     }
   }
   Object.keys(settings).forEach(function (key) {
+    if (key === "admin_password") return;
     var val = settings[key] == null ? "" : String(settings[key]);
     if (existing[key]) {
       sheet.getRange(existing[key], 2).setValue(val);

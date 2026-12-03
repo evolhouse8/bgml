@@ -18,6 +18,99 @@
     }
   }
 
+  function removeStorage(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Pure-JS SHA-256 (works on http://, https://, and file:// without WebCrypto restriction)
+  function sha256Hex(input) {
+    const utf8 = unescape(encodeURIComponent(String(input || "")));
+    const words = [];
+    for (let i = 0; i < utf8.length; i++) {
+      words[i >> 2] |= (utf8.charCodeAt(i) & 0xff) << (24 - (i % 4) * 8);
+    }
+    const bitLen = utf8.length * 8;
+    words[bitLen >> 5] |= 0x80 << (24 - (bitLen % 32));
+    words[(((bitLen + 64) >> 9) << 4) + 15] = bitLen;
+
+    const H = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ];
+    const K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    const w = new Array(64);
+    const rr = (v, n) => (v >>> n) | (v << (32 - n));
+
+    for (let i = 0; i < words.length; i += 16) {
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let j = 0; j < 64; j++) {
+        if (j < 16) {
+          w[j] = words[i + j] || 0;
+        } else {
+          const s0 = rr(w[j - 15], 7) ^ rr(w[j - 15], 18) ^ (w[j - 15] >>> 3);
+          const s1 = rr(w[j - 2], 17) ^ rr(w[j - 2], 19) ^ (w[j - 2] >>> 10);
+          w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+        }
+        const S1 = rr(e, 6) ^ rr(e, 11) ^ rr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K[j] + w[j]) | 0;
+        const S0 = rr(a, 2) ^ rr(a, 13) ^ rr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0;
+        d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    return H.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+  }
+
+  function getAdminSession() {
+    try {
+      const raw = sessionStorage.getItem(cfg.STORAGE_KEYS.ADMIN_SESSION_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function setAdminSession(obj) {
+    try {
+      if (obj) sessionStorage.setItem(cfg.STORAGE_KEYS.ADMIN_SESSION_KEY, JSON.stringify(obj));
+      else sessionStorage.removeItem(cfg.STORAGE_KEYS.ADMIN_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  function isAdminLoggedIn() {
+    const sess = getAdminSession();
+    return Boolean(sess && (sess.verified || sess.password));
+  }
+
+  function getAdminSessionPassword() {
+    const sess = getAdminSession();
+    return sess && sess.password ? sess.password : "";
+  }
+
+  function adminLogout() {
+    setAdminSession(null);
+  }
+
   function getAppsScriptUrl() {
     return (localStorage.getItem(cfg.STORAGE_KEYS.APPS_SCRIPT_URL) || "").trim();
   }
@@ -65,25 +158,25 @@
       cfg.DEFAULT_SETTINGS,
       readStorage(cfg.STORAGE_KEYS.SETTINGS_CACHE, {})
     );
-    const cachedQuotes = readStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, []);
 
     if (scriptUrl) {
+      // Không lưu lịch sử báo giá trong localStorage khi đã dùng Google Sheets để tránh lộ dữ liệu cũ
+      removeStorage(cfg.STORAGE_KEYS.QUOTES_CACHE);
       try {
         const remote = await fetchAppsScript(scriptUrl, { action: "bootstrap" });
         const products = Array.isArray(remote.products) && remote.products.length
           ? remote.products
           : await loadFallbackProducts();
         const settings = Object.assign({}, cfg.DEFAULT_SETTINGS, remote.settings || {});
-        const quotes = Array.isArray(remote.quotes) ? remote.quotes : cachedQuotes;
+        delete settings.admin_password;
 
         writeStorage(cfg.STORAGE_KEYS.SETTINGS_CACHE, settings);
-        writeStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, quotes);
 
         return {
           mode: "google-sheets",
           products,
           settings,
-          quotes,
+          quotes: [],
           message: `Đã đồng bộ Google Sheets (${products.length.toLocaleString("en-US")} sản phẩm)`
         };
       } catch (err) {
@@ -93,7 +186,7 @@
           error: err.message,
           products,
           settings: cachedSettings,
-          quotes: cachedQuotes,
+          quotes: [],
           message: `Lỗi kết nối Apps Script (${err.message}). Đang dùng dữ liệu dự phòng.`
         };
       }
@@ -104,7 +197,7 @@
       mode: "local",
       products,
       settings: cachedSettings,
-      quotes: cachedQuotes,
+      quotes: [],
       message: `Chế độ cục bộ (${products.length.toLocaleString("en-US")} sản phẩm) — kết nối Apps Script để lưu lên Google Sheets`
     };
   }
@@ -115,8 +208,42 @@
     return await fetchAppsScript(clean, { action: "ping" });
   }
 
+  async function adminLogin(password) {
+    const pwd = String(password || "");
+    if (!pwd) throw new Error("Vui lòng nhập mật khẩu Admin");
+
+    const scriptUrl = getAppsScriptUrl();
+    if (scriptUrl) {
+      const res = await postAppsScript(scriptUrl, { action: "adminLogin", password: pwd });
+      setAdminSession({ mode: "remote", password: pwd, verified: true });
+      return { ok: true, quotes: Array.isArray(res.quotes) ? res.quotes : [] };
+    }
+
+    const expectedHash = localStorage.getItem(cfg.STORAGE_KEYS.ADMIN_HASH_LOCAL) || cfg.DEFAULT_ADMIN_HASH;
+    if (sha256Hex(pwd) !== expectedHash) {
+      throw new Error("Mật khẩu Admin không đúng");
+    }
+    setAdminSession({ mode: "local", verified: true });
+    return { ok: true, quotes: readStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, []) };
+  }
+
+  async function fetchAdminQuotes() {
+    const sess = getAdminSession();
+    if (!sess) throw new Error("Chưa đăng nhập Admin");
+
+    const scriptUrl = getAppsScriptUrl();
+    if (scriptUrl) {
+      if (!sess.password) {
+        adminLogout();
+        throw new Error("Phiên Admin hết hạn, vui lòng đăng nhập lại");
+      }
+      const res = await postAppsScript(scriptUrl, { action: "getQuotes", password: sess.password });
+      return Array.isArray(res.quotes) ? res.quotes : [];
+    }
+    return readStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, []);
+  }
+
   async function saveQuote(quoteObj) {
-    const quotes = readStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, []);
     const nowIso = new Date().toISOString();
     const record = {
       id: quoteObj.id,
@@ -139,31 +266,72 @@
       updatedAt: nowIso
     };
 
+    const scriptUrl = getAppsScriptUrl();
+    if (scriptUrl) {
+      await postAppsScript(scriptUrl, { action: "saveQuote", quote: quoteObj });
+      if (isAdminLoggedIn()) {
+        const quotes = await fetchAdminQuotes();
+        return { synced: true, quotes };
+      }
+      return { synced: true, quotes: [] };
+    }
+
+    const quotes = readStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, []);
     const idx = quotes.findIndex((q) => q.id === record.id);
     if (idx >= 0) quotes[idx] = record;
     else quotes.unshift(record);
     writeStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, quotes);
-
-    const scriptUrl = getAppsScriptUrl();
-    if (!scriptUrl) {
-      return { synced: false, quotes };
-    }
-    await postAppsScript(scriptUrl, { action: "saveQuote", quote: quoteObj });
-    return { synced: true, quotes };
+    return { synced: false, quotes: isAdminLoggedIn() ? quotes : [] };
   }
 
   async function deleteQuote(id) {
+    if (!isAdminLoggedIn()) {
+      throw new Error("Chỉ Admin mới có quyền xóa báo giá");
+    }
+    const scriptUrl = getAppsScriptUrl();
+    if (scriptUrl) {
+      await postAppsScript(scriptUrl, {
+        action: "deleteQuote",
+        id,
+        password: getAdminSessionPassword()
+      });
+      const quotes = await fetchAdminQuotes();
+      return { synced: true, quotes };
+    }
+
     const quotes = readStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, []).filter((q) => q.id !== id);
     writeStorage(cfg.STORAGE_KEYS.QUOTES_CACHE, quotes);
+    return { synced: false, quotes };
+  }
+
+  async function changeAdminPassword(currentPassword, newPassword) {
+    const curr = String(currentPassword || "");
+    const next = String(newPassword || "").trim();
+    if (!curr) throw new Error("Vui lòng nhập mật khẩu hiện tại");
+    if (next.length < 4) throw new Error("Mật khẩu mới phải có ít nhất 4 ký tự");
 
     const scriptUrl = getAppsScriptUrl();
-    if (!scriptUrl) return { synced: false, quotes };
-    await postAppsScript(scriptUrl, { action: "deleteQuote", id });
-    return { synced: true, quotes };
+    if (scriptUrl) {
+      await postAppsScript(scriptUrl, {
+        action: "changeAdminPassword",
+        password: curr,
+        newPassword: next
+      });
+      setAdminSession({ mode: "remote", password: next, verified: true });
+    } else {
+      const expectedHash = localStorage.getItem(cfg.STORAGE_KEYS.ADMIN_HASH_LOCAL) || cfg.DEFAULT_ADMIN_HASH;
+      if (sha256Hex(curr) !== expectedHash) {
+        throw new Error("Mật khẩu hiện tại không đúng");
+      }
+      setAdminSession({ mode: "local", verified: true });
+    }
+    localStorage.setItem(cfg.STORAGE_KEYS.ADMIN_HASH_LOCAL, sha256Hex(next));
+    return { ok: true };
   }
 
   async function saveSettings(settings) {
     const merged = Object.assign({}, cfg.DEFAULT_SETTINGS, settings);
+    delete merged.admin_password;
     writeStorage(cfg.STORAGE_KEYS.SETTINGS_CACHE, merged);
 
     const scriptUrl = getAppsScriptUrl();
@@ -177,6 +345,11 @@
     setAppsScriptUrl,
     bootstrap,
     testConnection,
+    isAdminLoggedIn,
+    adminLogin,
+    adminLogout,
+    fetchAdminQuotes,
+    changeAdminPassword,
     saveQuote,
     deleteQuote,
     saveSettings
